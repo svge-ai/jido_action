@@ -7,14 +7,15 @@ This repository is a fork of [agentjido/jido_action](https://github.com/agentjid
 
 A change offered upstream goes in a pull request from a topic branch cut from upstream's `main`.
 
-## The change
+## The changes
 
-**feat(lua_eval): add max_instructions and sandboxed_paths options.** `Jido.Tools.LuaEval` gains two options:
+Three commits on `Jido.Tools.LuaEval`, for running Lua that someone else wrote:
 
-- `max_instructions` caps the VM instructions a single evaluation executes (Lua.ex 1.0.0-rc.3 or later), so a runaway script stops with "instruction budget exceeded" independently of the wall-clock timeout. 0, the default, leaves it off.
-- `sandboxed_paths` sandboxes further paths on top of Lua.ex's defaults, which leave `os.time`, `os.date`, `os.clock`, the `debug` table and `collectgarbage` reachable.
+- **feat(lua_eval): add max_instructions and sandboxed_paths options.** `max_instructions` caps the VM instructions a single evaluation executes (Lua.ex 1.0.0-rc.3 or later), so a runaway script stops with "instruction budget exceeded" independently of the wall-clock timeout. `sandboxed_paths` sandboxes further paths on top of Lua.ex's defaults, which leave `os.time`, `os.date`, `os.clock`, the `debug` table and `collectgarbage` reachable.
+- **fix(lua_eval): count large strings in the heap limit.** Large strings live outside the process heap, so `max_heap_bytes` did not see them; the heap limit now sets `include_shared_binaries` where the runtime supports it.
+- **feat(lua_eval): add a max_string_bytes option.** Caps any single string the VM builds (`string.rep`, `..`) before it is allocated.
 
-The same commit is offered upstream from the topic branch `feat/lua-eval-limits`. Once upstream takes it, the fork can drop it and follow upstream.
+All three are offered upstream from the topic branch `feat/lua-eval-limits`. Once upstream takes them, the fork can drop them and follow upstream.
 
 ## Moving to a later upstream point
 
