@@ -322,7 +322,10 @@ defmodule Jido.Tools.LuaEval do
          {:ok, lua_options} <- put_max_instructions(lua_options, max_instructions),
          {:ok, lua_options} <- put_max_string_bytes(lua_options, max_string_bytes) do
       try do
-        sandbox = %{unsafe: enable_unsafe_libs == true, paths: Enum.sort(sandboxed_paths || [])}
+        sandbox = %{
+          unsafe: enable_unsafe_libs == true,
+          paths: (sandboxed_paths || []) |> Enum.map(&normalise_path/1) |> Enum.sort()
+        }
 
         lua =
           params
@@ -476,10 +479,20 @@ defmodule Jido.Tools.LuaEval do
     do: raise(ArgumentError, "state must be a Lua state a previous run returned")
 
   # This run may continue a state when its sandbox is the same or wider: unsafe libs on now, or
-  # off in both; and no path sandboxed now that the state's sandbox left open.
+  # off in both; and every path sandboxed now already sandboxed in the state, itself or under a
+  # path the state sandboxed (["os", "time"] under ["os"]). Paths compare as strings, so an atom
+  # and its name are one path.
   defp covers?(made, now) do
-    (now.unsafe or not made.unsafe) and Enum.all?(now.paths, &(&1 in made.paths))
+    made_paths = Enum.map(made.paths, &normalise_path/1)
+
+    (now.unsafe or not made.unsafe) and
+      Enum.all?(now.paths, fn path ->
+        path = normalise_path(path)
+        Enum.any?(made_paths, &List.starts_with?(path, &1))
+      end)
   end
+
+  defp normalise_path(path), do: Enum.map(List.wrap(path), &to_string/1)
 
   # Every limit a fresh state with this run's options has (each `max_*` field), on the given one,
   # so a limit Lua.ex adds later carries over too.

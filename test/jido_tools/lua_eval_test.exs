@@ -488,6 +488,36 @@ defmodule Jido.Tools.LuaEvalTest do
                LuaEval.run(%{code: "n = n + 1; return n", state: state}, @context)
     end
 
+    test "equivalent sandboxes continue a state: atoms and strings, and a path under one the state sandboxed" do
+      {:ok, %{state: state}} =
+        LuaEval.run(
+          %{code: "n = 1; return n", sandboxed_paths: [["os"]], return_state: true},
+          @context
+        )
+
+      assert {:ok, %{results: [2]}} =
+               LuaEval.run(
+                 %{code: "n = n + 1; return n", state: state, sandboxed_paths: [["os", "time"]]},
+                 @context
+               )
+
+      {:ok, %{state: state}} =
+        LuaEval.run(
+          %{code: "n = 1; return n", sandboxed_paths: [["os", "time"]], return_state: true},
+          @context
+        )
+
+      assert {:ok, %{results: [2]}} =
+               LuaEval.run(
+                 %{code: "n = n + 1; return n", state: state, sandboxed_paths: [[:os, :time]]},
+                 @context
+               )
+
+      # A parent of a path the state sandboxed is still narrower.
+      assert {:error, %Error.ExecutionFailureError{}} =
+               LuaEval.run(%{code: "return n", state: state, sandboxed_paths: [["os"]]}, @context)
+    end
+
     test "a Lua state this action did not make is refused" do
       assert {:error, %Error.ExecutionFailureError{message: message}} =
                LuaEval.run(%{code: "return 1", state: Lua.new()}, @context)
