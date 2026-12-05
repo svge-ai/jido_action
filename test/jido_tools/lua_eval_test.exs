@@ -443,12 +443,56 @@ defmodule Jido.Tools.LuaEvalTest do
 
       assert {:error, %Error.ExecutionFailureError{}} =
                LuaEval.run(%{code: "return os.getenv('HOME')", state: state}, @context)
+    end
 
-      assert {:error, %Error.ExecutionFailureError{}} =
+    test "a state made with unsafe libs is refused by a safe run" do
+      {:ok, %{state: state}} =
+        LuaEval.run(%{code: "return 1", enable_unsafe_libs: true, return_state: true}, @context)
+
+      assert {:error, %Error.ExecutionFailureError{message: message}} =
+               LuaEval.run(%{code: "return os.getenv('HOME')", state: state}, @context)
+
+      assert message =~ "wider sandbox than this run's"
+
+      assert {:ok, _} =
+               LuaEval.run(%{code: "return 1", state: state, enable_unsafe_libs: true}, @context)
+    end
+
+    test "a run that sandboxes a path the state's sandbox left open refuses it (an alias cannot be revoked)" do
+      {:ok, %{state: state}} =
+        LuaEval.run(%{code: "T = os.time; return 1", return_state: true}, @context)
+
+      assert {:error, %Error.ExecutionFailureError{message: message}} =
                LuaEval.run(
-                 %{code: "return io.open('/etc/hosts')", state: state, sandboxed_paths: [["io"]]},
+                 %{code: "return T()", state: state, sandboxed_paths: [["os", "time"]]},
                  @context
                )
+
+      assert message =~ "wider sandbox than this run's"
+    end
+
+    test "the same sandbox, or a wider one, continues a state" do
+      {:ok, %{state: state}} =
+        LuaEval.run(
+          %{code: "n = 1; return n", sandboxed_paths: [["os", "time"]], return_state: true},
+          @context
+        )
+
+      assert {:ok, %{results: [2]}} =
+               LuaEval.run(
+                 %{code: "n = n + 1; return n", state: state, sandboxed_paths: [["os", "time"]]},
+                 @context
+               )
+
+      assert {:ok, %{results: [2]}} =
+               LuaEval.run(%{code: "n = n + 1; return n", state: state}, @context)
+    end
+
+    test "a Lua state this action did not make is refused" do
+      assert {:error, %Error.ExecutionFailureError{message: message}} =
+               LuaEval.run(%{code: "return 1", state: Lua.new()}, @context)
+
+      assert message =~ "state must be a Lua state a previous run returned"
     end
 
     test "a state that is not one a run returned is refused as an error" do
