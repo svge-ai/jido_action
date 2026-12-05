@@ -145,6 +145,24 @@ defmodule Jido.Tools.LuaEval do
         default: [],
         doc:
           "Additional Lua paths to sandbox on top of the defaults, e.g. [[\"os\", \"time\"], [\"debug\"]]."
+      ],
+      state: [
+        type: :any,
+        default: nil,
+        doc:
+          "A Lua state a previous run returned (`return_state: true`): the run continues in it, so everything " <>
+            "earlier runs set or injected carries over (globals and host functions alike). This run's limits " <>
+            "(every max_* option) are put on it, `globals` are injected again, and the heap and timeout limits " <>
+            "hold as for any run. A state keeps the sandbox it was made with: a run whose sandbox is narrower " <>
+            "(unsafe libs off where the state had them on, or a sandboxed path the state's did not have) refuses " <>
+            "it, since what an earlier run reached cannot be taken back. Only a state this action returned is " <>
+            "accepted. For code that embeds this action, never a parameter offered to a model."
+      ],
+      return_state: [
+        type: :boolean,
+        default: false,
+        doc:
+          "Also return the Lua state after the run, under `state`, to continue in with a later run."
       ]
     ],
     output_schema: []
@@ -304,13 +322,15 @@ defmodule Jido.Tools.LuaEval do
          {:ok, lua_options} <- put_max_instructions(lua_options, max_instructions),
          {:ok, lua_options} <- put_max_string_bytes(lua_options, max_string_bytes) do
       try do
+        sandbox = %{unsafe: enable_unsafe_libs == true, paths: Enum.sort(sandboxed_paths || [])}
+
         lua =
-          lua_options
-          |> Lua.new()
-          |> sandbox_paths(sandboxed_paths)
+          params
+          |> Map.get(:state)
+          |> starting_state(lua_options, sandbox)
           |> inject_globals(globals)
 
-        {values, _state} = Lua.eval!(lua, code)
+        {values, state} = Lua.eval!(lua, code)
 
         result =
           case return_mode do
@@ -318,7 +338,11 @@ defmodule Jido.Tools.LuaEval do
             _ -> %{results: values}
           end
 
-        {:ok, result}
+        {:ok,
+         if(Map.get(params, :return_state, false),
+           do: Map.put(result, :state, state),
+           else: result
+         )}
       rescue
         e in Lua.CompilerException ->
           return_error(:compile_error, Exception.message(e))
@@ -418,6 +442,54 @@ defmodule Jido.Tools.LuaEval do
     true
   rescue
     ArgumentError -> false
+  end
+
+  @sandbox_key :jido_lua_eval_sandbox
+
+  # A new state, sandboxed for this run and marked with that sandbox; or a given one, held to
+  # this run's limits, and refused when this run's sandbox is narrower than the one it was made
+  # with (what an earlier run reached, an alias to a now-sandboxed function among it, cannot be
+  # taken back).
+  defp starting_state(nil, lua_options, sandbox) do
+    lua_options
+    |> Lua.new()
+    |> sandbox_paths(sandbox.paths)
+    |> Lua.put_private(@sandbox_key, sandbox)
+  end
+
+  defp starting_state(%Lua{} = given, lua_options, sandbox) do
+    case Lua.get_private(given, @sandbox_key) do
+      {:ok, made} ->
+        if covers?(made, sandbox) do
+          with_limits(given, Lua.new(lua_options))
+        else
+          raise ArgumentError,
+                "state was made with a wider sandbox than this run's: continue it with the same sandbox or a wider one"
+        end
+
+      _none ->
+        raise ArgumentError, "state must be a Lua state a previous run returned"
+    end
+  end
+
+  defp starting_state(_other, _lua_options, _sandbox),
+    do: raise(ArgumentError, "state must be a Lua state a previous run returned")
+
+  # This run may continue a state when its sandbox is the same or wider: unsafe libs on now, or
+  # off in both; and no path sandboxed now that the state's sandbox left open.
+  defp covers?(made, now) do
+    (now.unsafe or not made.unsafe) and Enum.all?(now.paths, &(&1 in made.paths))
+  end
+
+  # Every limit a fresh state with this run's options has (each `max_*` field), on the given one,
+  # so a limit Lua.ex adds later carries over too.
+  defp with_limits(%Lua{state: given_state} = given, %Lua{state: fresh}) do
+    limits =
+      fresh
+      |> Map.from_struct()
+      |> Enum.filter(fn {k, _v} -> String.starts_with?(Atom.to_string(k), "max_") end)
+
+    %{given | state: Enum.reduce(limits, given_state, fn {k, v}, acc -> Map.put(acc, k, v) end)}
   end
 
   defp sandbox_paths(lua, paths) do
